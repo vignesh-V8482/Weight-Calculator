@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Metal Weight Calculator</title>
+<title>Millwright — Metal Weight Calculator</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@400;500;600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -193,7 +193,7 @@
     <div class="brand">
       <svg viewBox="0 0 40 40" fill="none"><rect x="4" y="4" width="32" height="32" rx="2" stroke="var(--amber)" stroke-width="2"/><path d="M4 14h32M14 4v32" stroke="var(--amber)" stroke-width="1.4" opacity="0.6"/></svg>
       <div>
-        <h1>WEIGHT CALCULATOR</h1>
+        <h1>Millwright</h1>
         <p>Metal weight calculator — bar, sheet, pipe &amp; structural sections</p>
       </div>
     </div>
@@ -219,20 +219,20 @@
             <select id="grade"></select>
           </div>
         </div>
-        <div class="row2" id="msTypeField" style="display:none;">
+        <div class="row2" id="typeField">
           <div class="field">
-            <label>Bar Type / Finish</label>
+            <label>Finish</label>
             <select id="msType">
-              <option value="black">Black (Hot Rolled)</option>
-              <option value="bright">Bright (Cold Drawn / Ground)</option>
+              <option value="black">Black / As-Rolled (Oversize)</option>
+              <option value="bright">Bright / Drawn / Ground (Undersize)</option>
             </select>
           </div>
           <div class="field">
             <label>Tolerance ± <span class="unit">mm</span></label>
-            <input type="number" id="msTolerance" value="0.2" min="0" step="0.1">
+            <input type="number" id="msTolerance" value="2" min="0" step="0.1">
           </div>
         </div>
-        <div class="grade-note" id="msToleranceNote" style="display:none;"></div>
+        <div class="grade-note" id="msToleranceNote"></div>
         <div class="row2" id="customFields" style="display:none;">
           <div class="field">
             <label>Grade / Name <span class="unit">optional</span></label>
@@ -475,17 +475,11 @@ Object.keys(MATERIALS).forEach(m => {
   const opt = document.createElement('option'); opt.value = m; opt.textContent = m;
   materialSel.appendChild(opt);
 });
-const MS_TYPE_SIGN = { black: 1, bright: -1 }; // black = oversize (+), bright = undersize (-)
-const MS_MATERIAL_KEY = "Mild Steel (MS - General Purpose)";
-
 function buildGradeOptions(){
   const isCustom = MATERIALS[materialSel.value].custom === true;
-  const isMS = materialSel.value === MS_MATERIAL_KEY;
   document.getElementById('gradeField').style.display = isCustom ? 'none' : '';
   document.getElementById('customFields').style.display = isCustom ? 'grid' : 'none';
-  document.getElementById('msTypeField').style.display = isMS ? 'grid' : 'none';
-  document.getElementById('msToleranceNote').style.display = isMS ? '' : 'none';
-  if(isMS) updateMsToleranceNote();
+  updateMsToleranceNote();
 
   if(isCustom){
     updateDensityNote();
@@ -503,8 +497,8 @@ function updateMsToleranceNote(){
   const type = document.getElementById('msType').value;
   const tol = parseFloat(document.getElementById('msTolerance').value) || 0;
   const text = type === 'black'
-    ? `Black bars run oversize — adding +${tol.toFixed(1)} mm to nominal size(s) before calculating weight`
-    : `Bright bars run undersize — subtracting ${tol.toFixed(1)} mm from nominal size(s) before calculating weight`;
+    ? `As-rolled/cast stock runs oversize — adding +${tol.toFixed(1)} mm to nominal size(s) before calculating weight`
+    : `Drawn/ground stock runs undersize — subtracting ${tol.toFixed(1)} mm from nominal size(s) before calculating weight`;
   document.getElementById('msToleranceNote').textContent = text;
 }
 document.getElementById('msType').addEventListener('change', () => { updateMsToleranceNote(); calculate(); });
@@ -608,8 +602,6 @@ function convertWeight(kg, unit){
 function unitLabel(unit){ return unit; }
 
 function getEffectiveDims(shape, dims){
-  const isMS = materialSel.value === MS_MATERIAL_KEY;
-  if(!isMS) return dims;
   const tol = parseFloat(document.getElementById('msTolerance').value) || 0;
   const sign = document.getElementById('msType').value === 'black' ? 1 : -1;
   const eff = {};

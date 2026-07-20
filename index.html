@@ -307,6 +307,27 @@
 </div>
 
 <script>
+/* =====================================================================
+   MILLWRIGHT — METAL WEIGHT CALCULATOR
+   ---------------------------------------------------------------------
+   Core idea: weight = volume × density
+     - volume (mm³) = cross-section area (from selected SHAPE) × length
+     - density (g/cm³) = looked up from MATERIALS[material].grades[grade]
+                          OR typed manually (Custom / Manual Entry)
+   Optional adjustment:
+     - Finish/Tolerance (Black-oversize vs Bright-undersize) shifts the
+       nominal dimensions by ± mm before the area is calculated, to
+       reflect real mill tolerance on as-rolled vs drawn/ground stock.
+   File is 100% self-contained: no build step, no external JS deps.
+   ===================================================================== */
+
+/* ---------------------------------------------------------------------
+   1. MATERIAL DATA
+   Each top-level key is a material family (mostly matching Indian IS
+   standards). Each grade maps to its density in g/cm³.
+   "custom: true" marks the Manual Entry option, which has no grade list
+   and instead reads density from a free-typed input field.
+   --------------------------------------------------------------------- */
 /* ---------------- Data ---------------- */
 const MATERIALS = {
   "Mild Steel (MS - General Purpose)": { grades: {
@@ -395,7 +416,15 @@ const MATERIALS = {
   "Custom / Manual Entry": { grades: {}, custom: true }
 };
 
-/* Each shape: fields (label, id, unit), formula(dims)->area in mm^2, formulaText */
+/* ---------------------------------------------------------------------
+   2. SHAPE DATA
+   Each shape defines:
+     - fields: the dimension inputs to render (id, label, unit, default)
+     - area(dims): returns cross-section area in mm² given those fields
+     - formula: human-readable string shown in the "Formula in use" box
+   All formulas return area in mm² so calculate() can multiply by
+   length (mm) uniformly regardless of which shape is selected.
+   --------------------------------------------------------------------- */
 const SHAPES = {
   round: {
     label: "Round Bar", icon: `<circle cx="16" cy="16" r="11"/>`,
@@ -447,11 +476,18 @@ const SHAPES = {
   }
 };
 
-let currentShape = "round";
-let currentUnit = "kg";
-let lastKnownDensity = 7.85;
+/* ---------------------------------------------------------------------
+   3. APP STATE
+   Everything else reads/writes these three; no other globals needed.
+   --------------------------------------------------------------------- */
+let currentShape = "round";      // key into SHAPES, set by clicking a shape button
+let currentUnit = "kg";          // display unit for weight: kg | g | lb
+let lastKnownDensity = 7.85;     // remembers last real material's density, used to
+                                  // pre-fill the Custom density field on switch
 
-/* ---------------- Build shape picker ---------------- */
+/* ---------------------------------------------------------------------
+   4. SHAPE PICKER — builds the icon grid from SHAPES and wires clicks
+   --------------------------------------------------------------------- */
 const shapeGrid = document.getElementById('shapeGrid');
 Object.entries(SHAPES).forEach(([key, s]) => {
   const btn = document.createElement('div');
@@ -462,19 +498,29 @@ Object.entries(SHAPES).forEach(([key, s]) => {
     currentShape = key;
     document.querySelectorAll('.shape-btn').forEach(b=>b.classList.remove('active'));
     btn.classList.add('active');
-    buildDimFields();
+    buildDimFields();   // rebuild the dimension inputs for the new shape
     calculate();
   });
   shapeGrid.appendChild(btn);
 });
 
-/* ---------------- Material / Grade dropdowns ---------------- */
+/* ---------------------------------------------------------------------
+   5. MATERIAL / GRADE DROPDOWNS
+   materialSel populated once from MATERIALS keys.
+   gradeSel is rebuilt every time materialSel changes (buildGradeOptions),
+   since each material has its own grade list.
+   Selecting "Custom / Manual Entry" hides gradeSel and reveals a free
+   text name + a manual density number input instead.
+   --------------------------------------------------------------------- */
 const materialSel = document.getElementById('material');
 const gradeSel = document.getElementById('grade');
 Object.keys(MATERIALS).forEach(m => {
   const opt = document.createElement('option'); opt.value = m; opt.textContent = m;
   materialSel.appendChild(opt);
 });
+
+// Rebuilds the grade dropdown (or reveals custom-entry fields) for the
+// currently selected material. Called on load and on material change.
 function buildGradeOptions(){
   const isCustom = MATERIALS[materialSel.value].custom === true;
   document.getElementById('gradeField').style.display = isCustom ? 'none' : '';
@@ -493,6 +539,9 @@ function buildGradeOptions(){
   });
   updateDensityNote();
 }
+
+// Refreshes the human-readable note under the Finish/Tolerance field
+// (e.g. "adding +2.0 mm..."), shown for every material.
 function updateMsToleranceNote(){
   const type = document.getElementById('msType').value;
   const tol = parseFloat(document.getElementById('msTolerance').value) || 0;
@@ -503,6 +552,9 @@ function updateMsToleranceNote(){
 }
 document.getElementById('msType').addEventListener('change', () => { updateMsToleranceNote(); calculate(); });
 document.getElementById('msTolerance').addEventListener('input', () => { updateMsToleranceNote(); calculate(); });
+
+// Returns the density (g/cm³) to use right now — either from the
+// selected grade's lookup table, or from the manual Custom input.
 function getCurrentDensity(){
   const isCustom = MATERIALS[materialSel.value].custom === true;
   if(isCustom){
@@ -520,6 +572,10 @@ function updateDensityNote(){
 }
 document.getElementById('customDensity').addEventListener('input', () => { updateDensityNote(); calculate(); });
 document.getElementById('customName').addEventListener('input', updateDensityNote);
+
+// On material change: rebuild grades, and if switching TO Custom,
+// pre-fill its density with whatever the last real material's density was
+// (rather than a stale hardcoded default) as a sensible starting point.
 materialSel.addEventListener('change', () => {
   const isCustom = MATERIALS[materialSel.value].custom === true;
   buildGradeOptions();
@@ -530,9 +586,13 @@ materialSel.addEventListener('change', () => {
   calculate();
 });
 gradeSel.addEventListener('change', () => { updateDensityNote(); calculate(); });
-buildGradeOptions();
+buildGradeOptions(); // initial population on page load
 
-/* ---------------- Dimension fields ---------------- */
+/* ---------------------------------------------------------------------
+   6. DIMENSION FIELDS
+   Rebuilt every time the shape changes, since each shape needs a
+   different set of dimension inputs (see SHAPES[key].fields).
+   --------------------------------------------------------------------- */
 const dimFields = document.getElementById('dimFields');
 function buildDimFields(){
   dimFields.innerHTML = '';
@@ -552,13 +612,19 @@ function buildDimFields(){
 
   container.querySelectorAll('input').forEach(inp => inp.addEventListener('input', calculate));
 }
-buildDimFields();
+buildDimFields(); // initial render for the default shape (round bar)
 
 document.getElementById('length').addEventListener('input', calculate);
 document.getElementById('qty').addEventListener('input', calculate);
 
-/* ---------------- Length unit conversion ---------------- */
-const LENGTH_FACTORS = { mm: 1, cm: 10, m: 1000, in: 25.4 }; // -> mm
+/* ---------------------------------------------------------------------
+   7. LENGTH UNIT CONVERSION
+   The length input can be entered in mm/cm/m/inch. Internally every
+   calculation always normalizes to mm via getLengthMm(). When the unit
+   dropdown changes, we also convert the DISPLAYED number so the actual
+   physical length stays the same (e.g. 1000 mm becomes 1 m, not "1000").
+   --------------------------------------------------------------------- */
+const LENGTH_FACTORS = { mm: 1, cm: 10, m: 1000, in: 25.4 }; // multiplier -> mm
 const lengthUnitSel = document.getElementById('lengthUnit');
 let previousLengthUnit = lengthUnitSel.value;
 
@@ -579,7 +645,9 @@ function getLengthMm(){
   return raw * LENGTH_FACTORS[unit];
 }
 
-/* ---------------- Unit toggle ---------------- */
+/* ---------------------------------------------------------------------
+   8. WEIGHT DISPLAY UNIT TOGGLE (kg / g / lb)
+   --------------------------------------------------------------------- */
 document.querySelectorAll('.unit-toggle button').forEach(btn => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.unit-toggle button').forEach(b=>b.classList.remove('active'));
@@ -589,11 +657,13 @@ document.querySelectorAll('.unit-toggle button').forEach(btn => {
   });
 });
 
-/* ---------------- Ticks (decorative caliper marks) ---------------- */
+/* ---------------- Ticks (decorative caliper marks, purely visual) ---------------- */
 const ticksEl = document.getElementById('ticks');
 for(let i=0;i<40;i++){ const t=document.createElement('div'); ticksEl.appendChild(t); }
 
-/* ---------------- Core calculation ---------------- */
+/* ---------------------------------------------------------------------
+   9. CORE CALCULATION
+   --------------------------------------------------------------------- */
 function convertWeight(kg, unit){
   if(unit === 'kg') return kg;
   if(unit === 'g') return kg*1000;
@@ -601,6 +671,12 @@ function convertWeight(kg, unit){
 }
 function unitLabel(unit){ return unit; }
 
+// Applies the Finish/Tolerance ± mm adjustment to every dimension field
+// of the current shape before the area formula runs. "black/as-rolled"
+// pushes dimensions up (oversize), "bright/drawn" pulls them down
+// (undersize) — mirrors real mill tolerance behavior. Applies to ALL
+// materials, not just steel, since bright/black finish exists across
+// steel, stainless, brass, aluminium bar stock etc.
 function getEffectiveDims(shape, dims){
   const tol = parseFloat(document.getElementById('msTolerance').value) || 0;
   const sign = document.getElementById('msType').value === 'black' ? 1 : -1;
@@ -609,29 +685,42 @@ function getEffectiveDims(shape, dims){
   return eff;
 }
 
+// Master recalculation — reads every input, computes weight, and
+// writes all the result fields. Called on any input change.
 function calculate(){
   const shape = SHAPES[currentShape];
+
+  // 1. Read raw nominal dimensions from the dimension inputs
   const dims = {};
   shape.fields.forEach(f => {
     const el = document.getElementById(`dim_${f.id}`);
     dims[f.id] = parseFloat(el.value) || 0;
   });
+
   const length = getLengthMm(); // always normalized to mm for the formula
   const qty = parseFloat(document.getElementById('qty').value) || 0;
+
+  // 2. Resolve density (grade table or custom), and remember it for
+  //    next time someone switches to Custom entry
   const density = getCurrentDensity(); // g/cm3, from grade table or manual entry
   if(MATERIALS[materialSel.value].custom !== true){
     lastKnownDensity = density;
   }
 
+  // 3. Apply Black/Bright tolerance to dimensions, then compute
+  //    area -> volume -> weight
   const areaMm2 = shape.area(getEffectiveDims(shape, dims)); // mm^2
   const volumeMm3 = areaMm2 * length; // mm^3
 
   const weightPerPieceKg = volumeMm3 * density * 1e-6; // kg
   const totalKg = weightPerPieceKg * qty;
 
+  // 4. Running weight per whatever length unit is currently selected
+  //    (independent of the actual length/qty entered)
   const unitLenLabel = { mm: "mm", cm: "cm", m: "m", in: "in" }[lengthUnitSel.value];
   const weightPerUnitLenKg = areaMm2 * density * 1e-6 * LENGTH_FACTORS[lengthUnitSel.value]; // kg per selected length unit
 
+  // 5. Convert everything to the selected display unit (kg/g/lb) and render
   const displayTotal = convertWeight(totalKg, currentUnit);
   const displayPerPiece = convertWeight(weightPerPieceKg, currentUnit);
   const displayPerUnitLen = convertWeight(weightPerUnitLenKg, currentUnit);
@@ -646,7 +735,7 @@ function calculate(){
   document.getElementById('densityUsed').textContent = `${density.toFixed(2)} g/cm³`;
 }
 
-calculate();
+calculate(); // initial render on page load
 </script>
 </body>
 </html>
